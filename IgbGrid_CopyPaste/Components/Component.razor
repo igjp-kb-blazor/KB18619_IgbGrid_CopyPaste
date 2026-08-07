@@ -1,0 +1,105 @@
+@inject IJSRuntime JSRuntime
+@implements IAsyncDisposable
+
+<IgbGrid AutoGenerate="false"
+         Id="@GridId"
+         Height="500px"
+         Data="GridData"
+         PrimaryKey="ID"
+         Name="grid"
+         @ref="grid"
+         ClipboardOptions="clipboardOptions">
+    <IgbColumn Name="LastName"
+               Field="LastName"
+               Header="姓"
+               Editable="true">
+    </IgbColumn>
+    <IgbColumn Name="FirstName"
+               Field="FirstName"
+               Header="名"
+               Editable="true">
+    </IgbColumn>
+    <IgbColumn Field="Country"
+               Header="国"
+               Editable="true">
+    </IgbColumn>
+</IgbGrid>
+
+@code {
+    private const string GridId = "myGrid1";
+
+    private IgbGrid? grid;
+    public List<RowData>? GridData;
+    private DotNetObjectReference<Component>? dotNetHelper;
+    private IJSObjectReference? _jsModule;
+    private IgbClipboardOptions clipboardOptions = new()
+    {
+        CopyHeaders = false,
+        CopyFormatters = true,
+        Enabled = true,
+        Separator = "\t"
+    };
+
+    protected override void OnInitialized()
+    {
+        GridData = SampleDataGenerator.GenerateRows(100);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _jsModule = await JSRuntime.InvokeAsync<IJSObjectReference>(
+                "import", "./Components/Component.razor.js");
+
+            dotNetHelper = DotNetObjectReference.Create(this);
+            await _jsModule.InvokeVoidAsync("setDotNetHelper", GridId, dotNetHelper);
+            await _jsModule.InvokeVoidAsync("initGrid", GridId);
+        }
+    }
+
+    // Excel貼り付け後にJS側(Component.razor.js)から呼ばれる。
+    // グリッドへの反映は既にJS側で完了しているため、ここでは渡された値でGridDataを更新するだけでよい。
+    [JSInvokable]
+    public Task SyncData(List<RowData> updatedRows)
+    {
+        if (GridData == null)
+        {
+            return Task.CompletedTask;
+        }
+
+        Dictionary<string, RowData> lookup = GridData
+            .Where(r => r.ID != null)
+            .ToDictionary(r => r.ID!);
+
+        foreach (RowData updated in updatedRows)
+        {
+            if (updated.ID != null && lookup.TryGetValue(updated.ID, out RowData? record))
+            {
+                record.FirstName = updated.FirstName?.Replace(oldValue: "\r", newValue: "");
+                record.LastName = updated.LastName?.Replace(oldValue: "\r", newValue: "");
+                record.Country = updated.Country?.Replace(oldValue: "\r", newValue: "");
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_jsModule != null)
+        {
+            try
+            {
+                await _jsModule.InvokeVoidAsync("clearDotNetHelper", GridId);
+                await _jsModule.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+                // 回路が既に切断されている場合は無視する
+            }
+        }
+
+        dotNetHelper?.Dispose();
+    }
+}
